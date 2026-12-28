@@ -41,8 +41,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   min-height: 40px; padding: 0 10px; border: 0; border-radius: 7px;
   background: none; white-space: nowrap;
 }
-.card button:disabled { color: var(--dim); cursor: default; }
-.card button:hover:enabled { background: var(--line); }
+.card button:hover { background: var(--line); }
 .card button[aria-pressed="true"] { background: var(--accent); color: var(--on); }
 
 #info {
@@ -245,11 +244,12 @@ const nextPaint = () => new Promise(done => requestAnimationFrame(() => setTimeo
 
 const gltfFormat = { read: readGltf, mm: 1000, zUp: false }; // glTF is in metres
 const cadFormat = { read: readCad, mm: 1, zUp: true };       // the CAD reader converts to mm
+const inches = { mm: 25.4, zUp: true };                      // no unit in the file, ours are in inches
 const FORMATS = {
   glb: gltfFormat, gltf: gltfFormat,
   step: cadFormat, stp: cadFormat, iges: cadFormat, igs: cadFormat,
-  brep: { read: readCad, mm: null, zUp: true },              // no unit in the file
-  stl: { read: readStl, mm: 1, zUp: true },                  // no unit either, but ours are always mm
+  brep: { ...inches, read: readCad },
+  stl: { ...inches, read: readStl },
 };
 
 const material = options => new THREE.MeshStandardMaterial({
@@ -492,26 +492,21 @@ const MM_PER = { in: 25.4, mm: 1 };
 let unit = 'in';
 try { if (localStorage.getItem('unit') === 'mm') unit = 'mm'; } catch { /* storage is blocked */ }
 
-// Files without a unit keep their raw numbers, since any conversion would be a guess.
-const unitName = () => format.mm ? unit : 'units';
-const number = v => (format.mm ? v * format.mm / MM_PER[unit] : v)
+const number = v => (v * format.mm / MM_PER[unit])
   .toLocaleString(undefined, { maximumSignificantDigits: 6 });
 
 function updateUnits() {
   const dims = ['X', 'Y', 'Z'].map(a => number(extent(axis(a)))).join(' × ');
   $('facts').textContent =
-    `${dims} ${unitName()}, ${Math.round(triangles).toLocaleString()} triangles`;
+    `${dims} ${unit}, ${Math.round(triangles).toLocaleString()} triangles`;
   const button = $('unitsBtn');
-  const name = unit === 'in' ? 'inches' : 'millimetres';
-  button.textContent = unitName();
-  button.disabled = !format.mm;
-  button.title = format.mm ? `Units: ${name} (U)` : 'This file does not say what unit it uses';
+  button.textContent = unit;
+  button.title = `Units: ${unit === 'in' ? 'inches' : 'millimetres'} (U)`;
   button.setAttribute('aria-label', button.title);
   updateMeasureText();
 }
 
 function toggleUnits() {
-  if (!format.mm) return;
   unit = unit === 'in' ? 'mm' : 'in';
   try { localStorage.setItem('unit', unit); } catch { /* lasts until reload */ }
   updateUnits();
@@ -641,7 +636,7 @@ function updateMeasureText() {
   if (points.length === 2) {
     const d = points[1].clone().sub(points[0]);
     const parts = ['X', 'Y', 'Z'].map(a => `${a} ${number(Math.abs(d.dot(axis(a))))}`);
-    text = `${number(d.length())} ${unitName()}  (${parts.join(', ')})`;
+    text = `${number(d.length())} ${unit}  (${parts.join(', ')})`;
   }
   $('measurePanel').textContent = text;
 }

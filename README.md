@@ -36,4 +36,6 @@ Drag to orbit, right-drag to pan, and scroll to zoom. Press **O** to open a file
 
 ## Units
 
-STEP, IGES, STL and glTF sizes and measurements are shown in inches by default. The **in** / **mm** button switches between inches and millimetres, and the browser remembers the choice. STL files do not record a unit and are assumed to be in millimetres. BREP files do not record one either, so their raw numbers are shown as "units" and the button is disabled.
+Sizes and measurements are shown in inches by default. The **in** / **mm** button switches between inches and millimetres, and the browser remembers the choice.
+
+STEP and IGES files are converted from the unit they declare, and glTF is always in metres. STL and BREP files do not record a unit and are assumed to be in inches.
