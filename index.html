@@ -245,12 +245,11 @@ const nextPaint = () => new Promise(done => requestAnimationFrame(() => setTimeo
 
 const gltfFormat = { read: readGltf, mm: 1000, zUp: false }; // glTF is in metres
 const cadFormat = { read: readCad, mm: 1, zUp: true };       // the CAD reader converts to mm
-const plain = { mm: null, zUp: true };                      // no unit in the file
 const FORMATS = {
   glb: gltfFormat, gltf: gltfFormat,
   step: cadFormat, stp: cadFormat, iges: cadFormat, igs: cadFormat,
-  brep: { ...plain, read: readCad },
-  stl: { ...plain, read: readStl },
+  brep: { read: readCad, mm: null, zUp: true },              // no unit in the file
+  stl: { read: readStl, mm: 1, zUp: true },                  // no unit either, but ours are always mm
 };
 
 const material = options => new THREE.MeshStandardMaterial({
