@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'">
+<title>CAD Viewer</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg1: #f4f6f8; --bg2: #d3dae1; --ui: #ffffffeb; --ink: #1a2028;
+  --dim: #56616d; --line: #1a202826; --accent: #2b3fbf; --on: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg1: #3a434d; --bg2: #171c22; --ui: #20272feb; --ink: #eef1f4;
+    --dim: #a9b4bf; --line: #ffffff2b; --accent: #9dabff; --on: #11162b;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font: 14px/1.4 system-ui, sans-serif; color: var(--ink);
+  background: linear-gradient(var(--bg1), var(--bg2));
+}
+#view, #ink { position: fixed; inset: 0; width: 100%; height: 100%; }
+#view { display: block; outline: none; }
+#ink { pointer-events: none; }
+#ink line { stroke: var(--accent); stroke-width: 2; }
+#ink circle { fill: var(--accent); stroke: var(--on); stroke-width: 1.5; }
+
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card {
+  background: var(--ui); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 2px 10px #0000001f;
+}
+.card button {
+  min-height: 40px; padding: 0 10px; border: 0; border-radius: 7px;
+  background: none; white-space: nowrap;
+}
+.card button:hover { background: var(--line); }
+.card button[aria-pressed="true"] { background: var(--accent); color: var(--on); }
+
+#info {
+  position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 14px; right: 14px;
+  pointer-events: none; font-variant-numeric: tabular-nums;
+}
+#info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#info span { color: var(--dim); font-size: 13px; }
+
+#dock {
+  position: fixed; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
+}
+#dock > * { pointer-events: auto; max-width: 100%; }
+#tools { display: flex; gap: 2px; padding: 4px; overflow-x: auto; }
+.panel { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 4px 8px; }
+.panel input { width: 170px; height: 40px; accent-color: var(--accent); }
+#measurePanel { min-height: 40px; font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) {
+  #tools button { font-size: 13px; padding: 0 8px; }
+}
+
+#info, #dock { transition: opacity .15s; }
+.moving #info, .moving #dock { opacity: .2; }
+.moving #dock > * { pointer-events: none; }
+.bare #info, .bare #dock { display: none; }
+
+#empty {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+  gap: 14px; padding: 24px; text-align: center;
+}
+#empty h1 { margin: 0; font-size: 24px; font-weight: 600; }
+#empty p { margin: 0; color: var(--dim); max-width: 34ch; }
+#empty button {
+  min-height: 46px; padding: 0 22px; border: 0; border-radius: 9px;
+  background: var(--accent); color: var(--on); font-weight: 600;
+}
+#busy, #toast {
+  position: fixed; top: calc(64px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); max-width: calc(100% - 24px);
+}
+#busy { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; }
+#toast { padding: 10px 14px; text-align: left; }
+.dropping::after {
+  content: "Drop to open"; position: fixed; inset: 10px; display: grid; place-items: center;
+  border: 2px dashed var(--accent); border-radius: 14px; background: var(--ui);
+  font-size: 20px; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { #info, #dock { transition: none; } }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.min.js",
+    "three/addons/": "./vendor/three/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="3D model view"></canvas>
+<svg id="ink" aria-hidden="true"></svg>
+
+<div id="info" hidden><b id="fileName"></b><span id="facts"></span></div>
+
+<section id="empty">
+  <h1>Drop a model here</h1>
+  <button id="openFirst">Open file</button>
+  <p>STEP, IGES, BREP, STL, GLB or glTF. Files stay on this device.</p>
+</section>
+
+<div id="dock" hidden>
+  <div id="viewsPanel" class="card panel" hidden>
+    <button data-view="iso">Iso</button>
+    <button data-view="front">Front</button>
+    <button data-view="back">Back</button>
+    <button data-view="left">Left</button>
+    <button data-view="right">Right</button>
+    <button data-view="top">Top</button>
+    <button data-view="bottom">Bottom</button>
+    <button id="swapUp">Swap up axis</button>
+  </div>
+  <div id="sectionPanel" class="card panel" hidden>
+    <button data-axis="X">X</button>
+    <button data-axis="Y">Y</button>
+    <button data-axis="Z">Z</button>
+    <input id="cut" type="range" min="0" max="1" step="0.002" value="0.5" aria-label="Section position">
+    <button id="flipCut">Flip</button>
+  </div>
+  <div id="measurePanel" class="card panel" role="status" hidden></div>
+  <div id="tools" class="card" role="toolbar" aria-label="Viewer tools">
+    <button id="openBtn" title="Open (O)">Open</button>
+    <button id="fitBtn" title="Fit (F)">Fit</button>
+    <button id="viewsBtn" title="Views (V)" aria-expanded="false">Views</button>
+    <button id="edgesBtn" title="Edges (E)" aria-pressed="false">Edges</button>
+    <button id="sectionBtn" title="Section (S)" aria-pressed="false">Section</button>
+    <button id="measureBtn" title="Measure (M)" aria-pressed="false">Measure</button>
+  </div>
+</div>
+
+<div id="busy" class="card" role="status" hidden>
+  <span id="busyText"></span><button id="cancel">Cancel</button>
+</div>
+<button id="toast" class="card" role="alert" title="Dismiss" hidden></button>
+<input id="file" type="file" multiple hidden>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const $ = id => document.getElementById(id);
+const DRACO = new URL('./vendor/three/jsm/libs/draco/gltf/', document.baseURI).href;
+const OCCT = new URL('./vendor/occt/', document.baseURI).href;
+const AUTO_EDGE_LIMIT = 200_000;
+const EDGE_LIMIT = 1_500_000;
+
+/* ---------- Messages ---------- */
+function say(text) { $('toast').textContent = text; $('toast').hidden = !text; }
+$('toast').onclick = () => say('');
+
+/* ---------- Scene ---------- */
+const canvas = $('view');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+} catch (err) {
+  say('This browser could not start 3D graphics (WebGL).');
+  throw err;
+}
+renderer.toneMapping = THREE.NeutralToneMapping;
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.8;
+pmrem.dispose();
+
+// The light travels with the camera, so the side you look at is always lit.
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+camera.position.set(3, 2, 3);
+const lamp = new THREE.DirectionalLight(0xffffff, 1.4);
+lamp.position.set(0.5, 1, 1);
+lamp.target.position.set(0, 0, -1);
+camera.add(lamp, lamp.target);
+scene.add(camera);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.zoomToCursor = true;
+
+let model = null, meshes = [], edges = [], triangles = 0;
+let format = null, zUp = false, radius = 1;
+const size = new THREE.Vector3();
+
+/* ---------- Render only when something changes ---------- */
+let queued = false;
+function invalidate() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(draw);
+}
+function draw() {
+  queued = false;
+  controls.update();
+  // The model is centred on the origin, so tight clip planes are easy to find.
+  const d = camera.position.length();
+  camera.near = Math.max(d - radius * 1.05, radius * 0.001);
+  camera.far = d + radius * 1.05;
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+  drawMeasure();
+}
+
+let interacting = false;
+controls.addEventListener('start', () => { interacting = true; });
+controls.addEventListener('change', () => {
+  if (interacting) document.body.classList.add('moving');
+  invalidate();
+});
+controls.addEventListener('end', () => {
+  interacting = false;
+  document.body.classList.remove('moving');
+});
+
+new ResizeObserver(() => {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  draw();
+}).observe(canvas);
+
+/* ---------- File readers ---------- */
+const ext = name => name.split('.').pop().toLowerCase();
+const nextPaint = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+
+const gltfFormat = { read: readGltf, unit: 'mm', scale: 1000, zUp: false }; // glTF is in metres
+const cadFormat = { read: readCad, unit: 'mm', scale: 1, zUp: true };
+const plain = { unit: 'units', scale: 1, zUp: true };                       // no unit in the file
+const FORMATS = {
+  glb: gltfFormat, gltf: gltfFormat,
+  step: cadFormat, stp: cadFormat, iges: cadFormat, igs: cadFormat,
+  brep: { ...plain, read: readCad },
+  stl: { ...plain, read: readStl },
+};
+
+const material = options => new THREE.MeshStandardMaterial({
+  color: 0xb4bdc6, metalness: 0.15, roughness: 0.55, ...options,
+});
+
+async function readStl(file) {
+  const [{ STLLoader }, data] = await Promise.all([
+    import('three/addons/loaders/STLLoader.js'), file.arrayBuffer(),
+  ]);
+  await nextPaint();
+  const geometry = new STLLoader().parse(data);
+  geometry.deleteAttribute('normal'); // some exporters write blank normals
+  geometry.computeVertexNormals();
+  const coloured = Boolean(geometry.hasColors);
+  return new THREE.Mesh(geometry,
+    material(coloured ? { vertexColors: true, color: 0xffffff } : {}));
+}
+
+async function readGltf(file, files) {
+  const [{ GLTFLoader }, { DRACOLoader }, { MeshoptDecoder }, data] = await Promise.all([
+    import('three/addons/loaders/GLTFLoader.js'),
+    import('three/addons/loaders/DRACOLoader.js'),
+    import('three/addons/libs/meshopt_decoder.module.js'),
+    file.arrayBuffer(),
+  ]);
+  await nextPaint();
+
+  const direct = /^(data|blob):/;
+  const base = uri => decodeURIComponent(uri).split('/').pop().toLowerCase();
+  const names = new Set(files.map(f => f.name.toLowerCase()));
+
+  if (ext(file.name) === 'gltf') {
+    const json = JSON.parse(new TextDecoder().decode(data));
+    const missing = [...(json.buffers ?? []), ...(json.images ?? [])]
+      .map(item => item.uri)
+      .filter(uri => uri && !direct.test(uri) && !names.has(base(uri)));
+    if (missing.length) {
+      throw new Error(`Select these files together with it: ${missing.map(base).join(', ')}.`);
+    }
+  }
+
+  const urls = new Map(files.map(f => [f.name.toLowerCase(), URL.createObjectURL(f)]));
+  const draco = new DRACOLoader().setDecoderPath(DRACO);
+  try {
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier(url => direct.test(url) ? url : urls.get(base(url)) ?? url);
+    const loader = new GLTFLoader(manager);
+    loader.setDRACOLoader(draco);
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    const gltf = await loader.parseAsync(data, '');
+    return gltf.scene ?? gltf.scenes[0];
+  } finally {
+    draco.dispose();
+    urls.forEach(url => URL.revokeObjectURL(url));
+  }
+}
+
+// STEP, IGES and BREP run in a worker so the page stays responsive.
+async function readCad(file, files, signal) {
+  const buffer = await file.arrayBuffer();
+  signal.throwIfAborted();
+  const fn = { s: 'ReadStepFile', i: 'ReadIgesFile', b: 'ReadBrepFile' }[ext(file.name)[0]];
+  const source = `
+    importScripts('${OCCT}occt-import-js.js');
+    onmessage = async ({ data }) => {
+      try {
+        const occt = await occtimportjs({ locateFile: f => '${OCCT}' + f });
+        postMessage(occt[data.fn](new Uint8Array(data.buffer), null));
+      } catch (err) {
+        postMessage({ success: false, error: String(err) });
+      }
+    };`;
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  const worker = new Worker(url);
+  try {
+    const result = await new Promise((resolve, reject) => {
+      worker.onmessage = e => resolve(e.data);
+      worker.onerror = () => reject(new Error('The CAD reader did not load. Check your connection.'));
+      signal.addEventListener('abort', () => reject(new Error('Cancelled')));
+      worker.postMessage({ fn, buffer }, [buffer]);
+    });
+    if (!result.success) throw new Error(result.error ?? 'The file may be damaged.');
+    return buildCad(result);
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+}
+
+function buildCad(result) {
+  const group = new THREE.Group();
+  const colour = new THREE.Color();
+  for (const part of result.meshes) {
+    const position = part.attributes.position.array;
+    const index = part.index.array;
+    if (!index.length) continue;
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setIndex(index);
+    if (part.attributes.normal) {
+      geometry.setAttribute('normal',
+        new THREE.Float32BufferAttribute(part.attributes.normal.array, 3));
+    } else {
+      geometry.computeVertexNormals();
+    }
+
+    const base = part.color ?? [0.71, 0.74, 0.78];
+    const colours = new Float32Array(position.length);
+    const paint = (vertex, rgb) =>
+      colour.setRGB(...rgb, THREE.SRGBColorSpace).toArray(colours, vertex * 3);
+    for (let v = 0; v < position.length / 3; v++) paint(v, base);
+    for (const face of part.brep_faces ?? []) {
+      if (!face.color) continue;
+      for (let i = face.first * 3; i <= face.last * 3 + 2; i++) paint(index[i], face.color);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+
+    const mesh = new THREE.Mesh(geometry, material({ vertexColors: true, color: 0xffffff }));
+    mesh.name = part.name;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/* ---------- Opening files ---------- */
+let job = null;
+
+async function openFiles(list) {
+  const files = [...list];
+  if (!files.length) return;
+  const main = files.find(f => Object.hasOwn(FORMATS, ext(f.name)));
+  if (!main) {
+    say(`Can't open ${files[0].name}. Use STEP, IGES, BREP, STL, GLB or glTF.`);
+    return;
+  }
+
+  job?.abort();
+  const mine = job = new AbortController();
+  say('');
+  $('busyText').textContent = `Opening ${main.name}`;
+  $('busy').hidden = false;
+  try {
+    const next = FORMATS[ext(main.name)];
+    const object = await next.read(main, files, mine.signal);
+    if (mine.signal.aborted) disposeTree(object);
+    else showModel(object, main.name, next);
+  } catch (err) {
+    if (!mine.signal.aborted) {
+      console.error(err);
+      say(`Couldn't open ${main.name}. ${err.message}`);
+    }
+  } finally {
+    if (job === mine) { job = null; $('busy').hidden = true; }
+  }
+}
+
+function disposeTree(object) {
+  object.traverse(node => {
+    node.geometry?.dispose();
+    for (const m of [node.material].flat()) {
+      if (!m) continue;
+      for (const value of Object.values(m)) if (value?.isTexture) value.dispose();
+      m.dispose();
+    }
+  });
+}
+
+function showModel(object, name, nextFormat) {
+  const found = [];
+  object.traverse(node => { if (node.isMesh) found.push(node); });
+  if (!found.length || new THREE.Box3().setFromObject(object).isEmpty()) {
+    throw new Error('It contains no surfaces to show.');
+  }
+
+  // The old model stays on screen until the new one is known to be good.
+  if (model) { scene.remove(model); disposeTree(model); }
+  model = new THREE.Group();
+  model.add(object);
+  scene.add(model);
+
+  meshes = found;
+  edges = [];
+  format = nextFormat;
+  zUp = format.zUp;
+  triangles = 0;
+  for (const mesh of meshes) {
+    const g = mesh.geometry;
+    triangles += (g.index?.count ?? g.attributes.position.count) / 3;
+    for (const m of [mesh.material].flat()) {
+      m.side = THREE.DoubleSide;   // keeps section cuts from showing holes
+      m.polygonOffset = true;      // keeps edge lines crisp on the surface
+      m.polygonOffsetFactor = 1;
+      m.polygonOffsetUnits = 1;
+    }
+  }
+
+  $('fileName').textContent = name;
+  document.title = `${name} – CAD Viewer`;
+  $('empty').hidden = true;
+  $('info').hidden = $('dock').hidden = false;
+
+  section.on = false;
+  measuring = false;
+  showPanel(null);
+  orient();
+  setEdges(triangles <= AUTO_EDGE_LIMIT);
+  fit('iso');
+}
+
+/* ---------- Orientation, size and views ---------- */
+function orient() {
+  model.position.set(0, 0, 0);
+  model.rotation.x = zUp ? -Math.PI / 2 : 0;
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model, true);
+  model.position.copy(box.getCenter(new THREE.Vector3())).negate();
+  model.updateMatrixWorld(true);
+  box.getSize(size);
+  radius = size.length() / 2 || 1;
+  controls.minDistance = radius * 0.01;
+  controls.maxDistance = radius * 20;
+
+  const dims = ['X', 'Y', 'Z'].map(a => number(extent(axis(a)))).join(' × ');
+  $('facts').textContent =
+    `${dims} ${format.unit}, ${Math.round(triangles).toLocaleString()} triangles`;
+  points = [];
+  updateMeasureText();
+  updateSection();
+}
+
+// The file's own axes, expressed in the viewer's Y-up world.
+function axis(name) {
+  if (name === 'X') return new THREE.Vector3(1, 0, 0);
+  if (name === 'Y') return zUp ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
+  return zUp ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+}
+const extent = a => Math.abs(a.x) * size.x + Math.abs(a.y) * size.y + Math.abs(a.z) * size.z;
+const number = v =>
+  (v * format.scale).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+
+const VIEWS = {
+  iso: [1, 0.8, 1], front: [0, 0, 1], back: [0, 0, -1],
+  left: [-1, 0, 0], right: [1, 0, 0], top: [0, 1, 0], bottom: [0, -1, 0],
+};
+function fit(view) {
+  if (!model) return;
+  const direction = view
+    ? new THREE.Vector3(...VIEWS[view])
+    : camera.position.clone().sub(controls.target);
+  const half = THREE.MathUtils.degToRad(camera.fov / 2);
+  const narrow = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
+  controls.target.set(0, 0, 0);
+  camera.position.copy(direction.normalize().multiplyScalar(radius * 1.05 / Math.sin(narrow)));
+  controls.update();
+  invalidate();
+}
+
+/* ---------- Edges ---------- */
+const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1d232a });
+
+function setEdges(on) {
+  if (on && triangles > EDGE_LIMIT) {
+    say('This model is too dense to draw edges.');
+    on = false;
+  }
+  if (on && !edges.length) {
+    const cache = new Map();
+    for (const mesh of meshes) {
+      if (mesh.isSkinnedMesh || mesh.isInstancedMesh) continue;
+      if (!cache.has(mesh.geometry)) {
+        cache.set(mesh.geometry, new THREE.EdgesGeometry(mesh.geometry, 30));
+      }
+      const lines = new THREE.LineSegments(cache.get(mesh.geometry), edgeMaterial);
+      mesh.add(lines);
+      edges.push(lines);
+    }
+  }
+  for (const lines of edges) lines.visible = on;
+  $('edgesBtn').setAttribute('aria-pressed', on);
+  invalidate();
+}
+const toggleEdges = () => setEdges($('edgesBtn').getAttribute('aria-pressed') !== 'true');
+
+/* ---------- Section ---------- */
+const section = { on: false, axis: 'X', flipped: false };
+const plane = new THREE.Plane();
+
+function updateSection() {
+  const a = axis(section.axis);
+  const at = (Number($('cut').value) * 2 - 1) * extent(a) / 2 * 1.001;
+  if (section.flipped) plane.set(a, -at);
+  else plane.set(a.negate(), at);
+  renderer.clippingPlanes = section.on ? [plane] : [];
+  $('sectionBtn').setAttribute('aria-pressed', section.on);
+  for (const b of document.querySelectorAll('[data-axis]')) {
+    b.setAttribute('aria-pressed', b.dataset.axis === section.axis);
+  }
+  invalidate();
+}
+const isVisible = p => !section.on || plane.distanceToPoint(p) >= 0;
+
+/* ---------- Measure ---------- */
+let measuring = false;
+let points = [];
+const raycaster = new THREE.Raycaster();
+
+function toScreen(p) {
+  const v = p.clone().project(camera);
+  return {
+    x: (v.x + 1) / 2 * canvas.clientWidth,
+    y: (1 - v.y) / 2 * canvas.clientHeight,
+    shown: v.z < 1,
+  };
+}
+
+function pickPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  const x = event.clientX - rect.left, y = event.clientY - rect.top;
+  raycaster.setFromCamera(
+    new THREE.Vector2(x / rect.width * 2 - 1, 1 - y / rect.height * 2), camera);
+  const hit = raycaster.intersectObjects(meshes, false).find(h => isVisible(h.point));
+  if (!hit) return null;
+
+  // Snap to the nearest corner of the face that was hit.
+  let best = hit.point;
+  let reach = event.pointerType === 'touch' ? 24 : 14;
+  for (const i of [hit.face.a, hit.face.b, hit.face.c]) {
+    const p = hit.object.getVertexPosition(i, new THREE.Vector3());
+    if (hit.instanceId !== undefined) {
+      const matrix = new THREE.Matrix4();
+      hit.object.getMatrixAt(hit.instanceId, matrix);
+      p.applyMatrix4(matrix);
+    }
+    hit.object.localToWorld(p);
+    const s = toScreen(p);
+    const gap = Math.hypot(s.x - x, s.y - y);
+    if (gap < reach && isVisible(p)) { best = p; reach = gap; }
+  }
+  return best.clone();
+}
+
+let press = null;
+canvas.addEventListener('pointerdown', e => {
+  press = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+});
+canvas.addEventListener('pointerup', e => {
+  const start = press;
+  press = null;
+  if (!measuring || !start) return;
+  if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) return; // it was a drag
+  const p = pickPoint(e);
+  if (!p) return;
+  if (points.length === 2) points = [];
+  points.push(p);
+  updateMeasureText();
+  invalidate();
+});
+
+function updateMeasureText() {
+  let text = 'Tap the first point. Corners snap.';
+  if (points.length === 1) text = 'Tap the second point.';
+  if (points.length === 2) {
+    const d = points[1].clone().sub(points[0]);
+    const parts = ['X', 'Y', 'Z'].map(a => `${a} ${number(Math.abs(d.dot(axis(a))))}`);
+    text = `${number(d.length())} ${format.unit}  (${parts.join(', ')})`;
+  }
+  $('measurePanel').textContent = text;
+}
+
+function drawMeasure() {
+  const s = points.map(toScreen);
+  let out = '';
+  if (s.length === 2 && s.every(p => p.shown)) {
+    out += `<line x1="${s[0].x}" y1="${s[0].y}" x2="${s[1].x}" y2="${s[1].y}"/>`;
+  }
+  for (const p of s) if (p.shown) out += `<circle cx="${p.x}" cy="${p.y}" r="5"/>`;
+  $('ink').innerHTML = out;
+}
+
+/* ---------- Panels and tools ---------- */
+let panel = null;
+function showPanel(name) {
+  panel = name;
+  for (const p of ['views', 'section', 'measure']) $(p + 'Panel').hidden = p !== name;
+  $('viewsBtn').setAttribute('aria-expanded', name === 'views');
+  $('measureBtn').setAttribute('aria-pressed', measuring);
+  canvas.style.cursor = measuring ? 'crosshair' : '';
+}
+const restingPanel = () => measuring ? 'measure' : null;
+
+function toggleViews() { showPanel(panel === 'views' ? restingPanel() : 'views'); }
+
+function toggleSection() {
+  // If the cut is on but its panel is hidden, bring the panel back first.
+  section.on = !(section.on && panel === 'section');
+  updateSection();
+  showPanel(section.on ? 'section' : restingPanel());
+}
+
+function toggleMeasure() {
+  measuring = !(measuring && panel === 'measure');
+  if (!measuring) points = [];
+  updateMeasureText();
+  showPanel(restingPanel());
+  invalidate();
+}
+
+function stepBack() {
+  if (document.body.classList.contains('bare')) document.body.classList.remove('bare');
+  else if (panel === 'views') toggleViews();
+  else if (measuring) { showPanel('measure'); toggleMeasure(); }
+  else if (section.on) { showPanel('section'); toggleSection(); }
+}
+
+const chooseFile = () => $('file').click();
+$('openFirst').onclick = $('openBtn').onclick = chooseFile;
+$('fitBtn').onclick = () => fit();
+$('viewsBtn').onclick = toggleViews;
+$('edgesBtn').onclick = toggleEdges;
+$('sectionBtn').onclick = toggleSection;
+$('measureBtn').onclick = toggleMeasure;
+$('cut').oninput = updateSection;
+$('flipCut').onclick = () => { section.flipped = !section.flipped; updateSection(); };
+$('swapUp').onclick = () => { zUp = !zUp; orient(); fit('iso'); };
+$('cancel').onclick = () => { job?.abort(); job = null; $('busy').hidden = true; };
+
+for (const b of document.querySelectorAll('[data-view]')) {
+  b.onclick = () => { fit(b.dataset.view); showPanel(restingPanel()); };
+}
+for (const b of document.querySelectorAll('[data-axis]')) {
+  b.onclick = () => { section.axis = b.dataset.axis; updateSection(); };
+}
+
+$('file').onchange = e => { openFiles(e.target.files); e.target.value = ''; };
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (key === 'o') return chooseFile();
+  if (!model) return;
+  const actions = {
+    f: () => fit(), v: toggleViews, e: toggleEdges, s: toggleSection, m: toggleMeasure,
+    h: () => document.body.classList.toggle('bare'), escape: stepBack,
+  };
+  actions[key]?.();
+});
+
+/* ---------- Drag and drop ---------- */
+addEventListener('dragover', e => {
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+addEventListener('dragleave', e => {
+  if (!e.relatedTarget) document.body.classList.remove('dropping');
+});
+addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('dropping');
+  openFiles(e.dataTransfer.files);
+});
+</script>
+</body>
+</html>

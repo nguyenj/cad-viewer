@@ -1,0 +1,14 @@
+{
+  "name": "cad-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "pnpm build && node --test"
+  },
+  "dependencies": {
+    "occt-import-js": "0.0.23",
+    "three": "0.180.0"
+  },
+  "packageManager": "pnpm@12.15.0"
+}
