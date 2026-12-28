@@ -32,4 +32,8 @@ To check the configuration locally without publishing, run `pnpm build` followed
 
 ## Controls
 
-Drag to orbit, right-drag to pan, and scroll to zoom. Press **O** to open a file, **F** to fit, **V** for views, **E** for edges, **S** for a section cut, **M** to measure, and **H** to hide or show the controls. **Escape** steps back out of the active tool.
+Drag to orbit, right-drag to pan, and scroll to zoom. Press **O** to open a file, **F** to fit, **V** for views, **E** for edges, **S** for a section cut, **M** to measure, **U** to switch units, and **H** to hide or show the controls. **Escape** steps back out of the active tool.
+
+## Units
+
+STEP, IGES and glTF sizes and measurements are shown in inches by default. The **in** / **mm** button switches between inches and millimetres, and the browser remembers the choice. STL and BREP files do not record a unit, so their raw numbers are shown as "units" and the button is disabled.

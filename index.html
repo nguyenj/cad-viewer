@@ -41,7 +41,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
   min-height: 40px; padding: 0 10px; border: 0; border-radius: 7px;
   background: none; white-space: nowrap;
 }
-.card button:hover { background: var(--line); }
+.card button:disabled { color: var(--dim); cursor: default; }
+.card button:hover:enabled { background: var(--line); }
 .card button[aria-pressed="true"] { background: var(--accent); color: var(--on); }
 
 #info {
@@ -61,7 +62,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .panel input { width: 170px; height: 40px; accent-color: var(--accent); }
 #measurePanel { min-height: 40px; font-variant-numeric: tabular-nums; }
 @media (max-width: 420px) {
-  #tools button { font-size: 13px; padding: 0 8px; }
+  #tools button { font-size: 13px; padding: 0 6px; }
 }
 
 #info, #dock { transition: opacity .15s; }
@@ -139,6 +140,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
     <button id="edgesBtn" title="Edges (E)" aria-pressed="false">Edges</button>
     <button id="sectionBtn" title="Section (S)" aria-pressed="false">Section</button>
     <button id="measureBtn" title="Measure (M)" aria-pressed="false">Measure</button>
+    <button id="unitsBtn">in</button>
   </div>
 </div>
 
@@ -241,9 +243,9 @@ new ResizeObserver(() => {
 const ext = name => name.split('.').pop().toLowerCase();
 const nextPaint = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
 
-const gltfFormat = { read: readGltf, unit: 'mm', scale: 1000, zUp: false }; // glTF is in metres
-const cadFormat = { read: readCad, unit: 'mm', scale: 1, zUp: true };
-const plain = { unit: 'units', scale: 1, zUp: true };                       // no unit in the file
+const gltfFormat = { read: readGltf, mm: 1000, zUp: false }; // glTF is in metres
+const cadFormat = { read: readCad, mm: 1, zUp: true };       // the CAD reader converts to mm
+const plain = { mm: null, zUp: true };                      // no unit in the file
 const FORMATS = {
   glb: gltfFormat, gltf: gltfFormat,
   step: cadFormat, stp: cadFormat, iges: cadFormat, igs: cadFormat,
@@ -473,11 +475,8 @@ function orient() {
   controls.minDistance = radius * 0.01;
   controls.maxDistance = radius * 20;
 
-  const dims = ['X', 'Y', 'Z'].map(a => number(extent(axis(a)))).join(' × ');
-  $('facts').textContent =
-    `${dims} ${format.unit}, ${Math.round(triangles).toLocaleString()} triangles`;
   points = [];
-  updateMeasureText();
+  updateUnits();
   updateSection();
 }
 
@@ -488,8 +487,36 @@ function axis(name) {
   return zUp ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
 }
 const extent = a => Math.abs(a.x) * size.x + Math.abs(a.y) * size.y + Math.abs(a.z) * size.z;
-const number = v =>
-  (v * format.scale).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+
+/* ---------- Units ---------- */
+const MM_PER = { in: 25.4, mm: 1 };
+let unit = 'in';
+try { if (localStorage.getItem('unit') === 'mm') unit = 'mm'; } catch { /* storage is blocked */ }
+
+// Files without a unit keep their raw numbers, since any conversion would be a guess.
+const unitName = () => format.mm ? unit : 'units';
+const number = v => (format.mm ? v * format.mm / MM_PER[unit] : v)
+  .toLocaleString(undefined, { maximumSignificantDigits: 6 });
+
+function updateUnits() {
+  const dims = ['X', 'Y', 'Z'].map(a => number(extent(axis(a)))).join(' × ');
+  $('facts').textContent =
+    `${dims} ${unitName()}, ${Math.round(triangles).toLocaleString()} triangles`;
+  const button = $('unitsBtn');
+  const name = unit === 'in' ? 'inches' : 'millimetres';
+  button.textContent = unitName();
+  button.disabled = !format.mm;
+  button.title = format.mm ? `Units: ${name} (U)` : 'This file does not say what unit it uses';
+  button.setAttribute('aria-label', button.title);
+  updateMeasureText();
+}
+
+function toggleUnits() {
+  if (!format.mm) return;
+  unit = unit === 'in' ? 'mm' : 'in';
+  try { localStorage.setItem('unit', unit); } catch { /* lasts until reload */ }
+  updateUnits();
+}
 
 const VIEWS = {
   iso: [1, 0.8, 1], front: [0, 0, 1], back: [0, 0, -1],
@@ -615,7 +642,7 @@ function updateMeasureText() {
   if (points.length === 2) {
     const d = points[1].clone().sub(points[0]);
     const parts = ['X', 'Y', 'Z'].map(a => `${a} ${number(Math.abs(d.dot(axis(a))))}`);
-    text = `${number(d.length())} ${format.unit}  (${parts.join(', ')})`;
+    text = `${number(d.length())} ${unitName()}  (${parts.join(', ')})`;
   }
   $('measurePanel').textContent = text;
 }
@@ -672,6 +699,7 @@ $('viewsBtn').onclick = toggleViews;
 $('edgesBtn').onclick = toggleEdges;
 $('sectionBtn').onclick = toggleSection;
 $('measureBtn').onclick = toggleMeasure;
+$('unitsBtn').onclick = toggleUnits;
 $('cut').oninput = updateSection;
 $('flipCut').onclick = () => { section.flipped = !section.flipped; updateSection(); };
 $('swapUp').onclick = () => { zUp = !zUp; orient(); fit('iso'); };
@@ -693,7 +721,7 @@ addEventListener('keydown', e => {
   if (!model) return;
   const actions = {
     f: () => fit(), v: toggleViews, e: toggleEdges, s: toggleSection, m: toggleMeasure,
-    h: () => document.body.classList.toggle('bare'), escape: stepBack,
+    u: toggleUnits, h: () => document.body.classList.toggle('bare'), escape: stepBack,
   };
   actions[key]?.();
 });
