@@ -28,6 +28,8 @@ Open http://127.0.0.1:8000/. Rebuild after editing the source. For deployment, s
 
 Wrangler reads `dist/` from the configuration. No separate output directory setting or Worker script is needed.
 
+With the repository connected under **Settings → Build** and `main` as the production branch, each push to `main` builds and deploys the site. If pushes stop deploying, check that page for a lost Git connection.
+
 To check the configuration locally without publishing, run `pnpm build` followed by `pnpm dlx wrangler@4 deploy --dry-run`.
 
 ## Controls
